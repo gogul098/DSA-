@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.pythonlibs/
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+staticfiles/
+media/
+*.log
+
+# OSMnx HTTP response cache (re-downloaded from OpenStreetMap on demand)
+cache/
+
+# Redis dump written by start.sh
+dump.rdb
+
+# Replit workspace and agent state
+.local/
+.cache/
+.upm/
+.config/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
