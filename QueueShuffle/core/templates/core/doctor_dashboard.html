@@ -89,7 +89,7 @@
         <ul class="queue-list" id="queue-list">
             {% if patient_queue %}
                 {% for patient in patient_queue %}
-                <li class="queue-item {% if forloop.first %}first{% endif %}" data-session="{{ patient.session_key }}">
+                <li class="queue-item {% if forloop.first %}first{% endif %}">
                     <div class="patient-info">
                         Position {{ patient.position }}: <span class="queue-number">{{ patient.queue_number }}</span>
                     </div>
@@ -110,7 +110,7 @@
     </div>
 
     <script>
-        const specialty = "{{ specialty }}";
+        const specialty = "{{ specialty|escapejs }}";
         
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws/queue/${encodeURIComponent(specialty)}/`;

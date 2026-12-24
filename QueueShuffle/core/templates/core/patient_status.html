@@ -33,11 +33,13 @@
             margin: 20px 0;
         }
         .status-badge {
+            font-size: 16px;
+            margin: 20px 0;
+        }
+        .status-badge span {
             display: inline-block;
             padding: 10px 20px;
             border-radius: 20px;
-            font-size: 16px;
-            margin: 20px 0;
         }
         .waiting {
             background-color: #f39c12;
@@ -58,15 +60,16 @@
 <body>
     <div class="container">
         <h1>{{ specialty }} Department</h1>
-        
+
+        {% if in_queue %}
         <div class="queue-number" id="queue-number">
             {{ queue_number }}
         </div>
-        
+
         <div class="position-info" id="position-info">
             Position: <strong id="position">{{ position }}</strong> of <strong id="total">{{ total }}</strong>
         </div>
-        
+
         <div class="status-badge" id="status-badge">
             {% if position == 1 %}
             <span class="next-up">You're Next!</span>
@@ -74,53 +77,66 @@
             <span class="waiting">Waiting in Queue</span>
             {% endif %}
         </div>
-        
-        <p>Your position will update automatically</p>
+
+        <p id="hint">Your position will update automatically</p>
+        {% else %}
+        <div class="position-info">
+            You are not waiting in this queue.
+        </div>
+        <p>If a doctor has just accepted you, your consultation is starting. Otherwise you can <a href="{% url 'patient_form' %}">join the queue</a>.</p>
+        {% endif %}
         <a href="{% url 'home' %}" class="back-link">← Back to Home</a>
     </div>
 
+    {% if in_queue %}
     <script>
-        const specialty = "{{ specialty }}";
-        const sessionKey = "{{ session_key }}";
-        const queueNumber = "{{ queue_number }}";
-        
+        const specialty = "{{ specialty|escapejs }}";
+        let accepted = false;
+
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws/queue/${encodeURIComponent(specialty)}/`;
         const socket = new WebSocket(wsUrl);
-        
+
         socket.onopen = function() {
             console.log('WebSocket connected');
-            socket.send(JSON.stringify({
-                'action': 'get_position',
-                'session_key': sessionKey,
-                'queue_number': queueNumber
-            }));
+            // The server identifies this patient by the session cookie.
+            socket.send(JSON.stringify({'action': 'get_position'}));
         };
-        
+
         socket.onmessage = function(e) {
             const data = JSON.parse(e.data);
-            
-            if (data.session_key === sessionKey || data.type === 'position_update') {
-                document.getElementById('position').textContent = data.position;
-                document.getElementById('total').textContent = data.total;
-                
-                const statusBadge = document.getElementById('status-badge');
-                if (data.position === 1) {
-                    statusBadge.innerHTML = '<span class="next-up">You\'re Next!</span>';
-                } else {
-                    statusBadge.innerHTML = '<span class="waiting">Waiting in Queue</span>';
-                }
+            const statusBadge = document.getElementById('status-badge');
+
+            if (data.position < 1) {
+                // No longer in the queue: a doctor accepted this patient.
+                accepted = true;
+                document.getElementById('position-info').textContent = 'A doctor has accepted you.';
+                document.getElementById('hint').textContent = 'Your consultation is starting.';
+                statusBadge.innerHTML = '<span class="next-up">It\'s Your Turn</span>';
+                socket.close();
+                return;
+            }
+
+            document.getElementById('position').textContent = data.position;
+            document.getElementById('total').textContent = data.total;
+            if (data.position === 1) {
+                statusBadge.innerHTML = '<span class="next-up">You\'re Next!</span>';
+            } else {
+                statusBadge.innerHTML = '<span class="waiting">Waiting in Queue</span>';
             }
         };
-        
+
         socket.onerror = function(error) {
             console.error('WebSocket error:', error);
         };
-        
+
         socket.onclose = function() {
             console.log('WebSocket disconnected');
-            setTimeout(() => location.reload(), 3000);
+            if (!accepted) {
+                setTimeout(() => location.reload(), 3000);
+            }
         };
     </script>
+    {% endif %}
 </body>
 </html>

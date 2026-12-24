@@ -51,11 +51,20 @@
             color: #3498db;
             text-decoration: none;
         }
+        .error {
+            background-color: #fdecea;
+            border-left: 4px solid #e74c3c;
+            padding: 12px 15px;
+            border-radius: 8px;
+        }
     </style>
 </head>
 <body>
     <div class="container">
         <h1>Select Your Symptoms</h1>
+        {% if error %}
+        <p class="error">{{ error }}</p>
+        {% endif %}
         <form method="POST" action="{% url 'patient_submit' %}">
             {% csrf_token %}
             <div class="symptom-group">
