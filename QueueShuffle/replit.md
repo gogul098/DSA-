@@ -1,5 +1,9 @@
 # HealthNav - Real-Time Telehealth Queue System
 
+> These are the notes the Replit agent keeps about the project. The README at
+> the repository root is the maintained description; where the two differ, the
+> README and the code are right.
+
 ## Overview
 
 HealthNav is a Django-based telehealth queue management system that connects patients with doctors based on their symptoms. The application uses WebSocket technology for real-time updates and assigns randomized queue numbers to patients for privacy and reliability.
@@ -42,7 +46,7 @@ Preferred communication style: Simple, everyday language.
 
 **Session-Based Patient Tracking**: Django sessions identify and track patients without requiring authentication or user accounts. The session key serves as the unique patient identifier and is mapped to a randomized queue number.
 
-**Queue Number Generation**: A centralized dictionary (`QUEUE_NUMBERS`) maps session keys to randomized queue numbers (P-1000 to P-9999). The system ensures uniqueness by regenerating numbers if duplicates are detected.
+**Queue Number Generation**: A centralized dictionary (`QUEUE_NUMBERS`) maps session keys to randomized queue numbers (P-1000 to P-9999). The system ensures uniqueness by regenerating numbers if duplicates are detected. A number is held only while its patient is waiting and is released when a doctor accepts them.
 
 **Symptom-to-Specialty Mapping**: A hardcoded dictionary maps symptoms to medical specialties (e.g., "Chest Pain" → Cardiology). This decision tree approach provides predictable routing.
 
@@ -57,9 +61,9 @@ Preferred communication style: Simple, everyday language.
 
 **Django Channels with ASGI**: The application uses Django Channels to handle WebSocket connections alongside traditional HTTP requests. The ASGI configuration routes HTTP traffic to Django and WebSocket traffic to Channels consumers.
 
-**Redis Channel Layer**: Redis serves as the backing store for the channel layer, enabling message passing between different parts of the application and supporting potential multi-process deployments.
+**Redis Channel Layer**: When `REDIS_URL` is set (as `start.sh` does), Redis serves as the backing store for the channel layer, enabling message passing between different parts of the application. Without it the in-memory channel layer is used.
 
-**WebSocket Consumer**: The `QueueConsumer` handles WebSocket connections, manages room group membership, and broadcasts queue updates to all connected clients in real-time.
+**WebSocket Consumer**: The `QueueConsumer` handles WebSocket connections, manages room group membership, and on every queue change sends each connected client its own position. The patient is identified by the session cookie; session keys are never sent to clients.
 
 **Rationale**: Channels extends Django's request-response model to handle long-lived WebSocket connections, enabling real-time features while maintaining Django's familiar patterns. Redis provides a production-ready channel layer backend.
 
@@ -69,7 +73,7 @@ Preferred communication style: Simple, everyday language.
 2. **Doctor Journey**: Home → Specialty Selection → Dashboard with Live Queue → Accept Next Patient (triggers broadcast)
 3. **Real-time Sync**: When doctors accept patients or new patients join, queue updates are broadcast instantly to all connected clients via WebSockets
 
-**Key Design Decision**: The queue position is calculated on-demand, but queue numbers are permanent per session. Each WebSocket message includes both the position and the queue number, allowing patients to see their randomized identifier while receiving position updates.
+**Key Design Decision**: The queue position is calculated on-demand, and a queue number stays with its patient for as long as they wait. Each WebSocket message includes both the position and the queue number, allowing patients to see their randomized identifier while receiving position updates.
 
 ### URL Routing Structure
 
@@ -95,8 +99,8 @@ Preferred communication style: Simple, everyday language.
 - **Python 3.11**: Runtime environment
 
 ### Python Libraries
-- **osmnx 2.0.6**: OpenStreetMap network analysis library (for future pharmacy locator features)
-- **networkx 3.5**: Graph/network analysis library (for future routing features)
+- **osmnx 2.0.6**: Downloads the Bengaluru road network and pharmacies from OpenStreetMap for the pharmacy locator
+- **networkx 3.5**: Graph library; provides the Dijkstra implementation used by the locator
 
 ### Database
 - **SQLite**: Used only for Django sessions; no custom models persist queue data
@@ -111,7 +115,6 @@ Preferred communication style: Simple, everyday language.
 
 **Future Considerations**: 
 - Persist queues in Redis lists for restart resilience and multi-instance support
-- Add queue number recycling when sessions expire
-- Implement integration tests for queue operations
+- Remove a patient from the queue when their session expires
 - Add estimated wait time calculations
 - Create priority queue system for urgent cases

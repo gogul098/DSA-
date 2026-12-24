@@ -94,7 +94,7 @@
         <p class="subtitle">Find the nearest pharmacies based on driving distance calculated with <strong>Dijkstra's algorithm</strong>.</p>
         
         <div class="info-box">
-            This feature uses your current location to find the 5 closest pharmacies in Bengaluru, India. Click the button below to allow location access.
+            This feature uses your current location to find the 5 closest pharmacies in Bengaluru, India. Click the button below to allow location access. The first search after the server starts downloads the city's road network and can take a few minutes.
         </div>
         
         <button id="find-btn">Find Nearby Pharmacies</button>
@@ -125,7 +125,7 @@
                 async (position) => {
                     const { latitude, longitude } = position.coords;
                     try {
-                        const response = await fetch(`/api/find_pharmacies_dijkstra/?lat=${latitude}&lon=${longitude}`);
+                        const response = await fetch(`{% url 'find_pharmacies_dijkstra_api' %}?lat=${latitude}&lon=${longitude}`);
                         const data = await response.json();
                         
                         if (data.pharmacies && data.pharmacies.length > 0) {
@@ -135,7 +135,9 @@
                                 resultsList.appendChild(li);
                             });
                         } else if (data.error) {
-                             resultsList.innerHTML = `<li>Error: ${data.error}</li>`;
+                            const li = document.createElement('li');
+                            li.textContent = `Error: ${data.error}`;
+                            resultsList.appendChild(li);
                         } else {
                             resultsList.innerHTML = '<li>No pharmacies found nearby.</li>';
                         }
