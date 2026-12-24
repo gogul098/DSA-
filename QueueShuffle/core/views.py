@@ -1,13 +1,12 @@
 import logging
-import time
+import math
 
-import networkx as nx
-import osmnx as ox
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.layers import get_channel_layer
 from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
 
+from . import locator
 from .consumers import group_name_for
 from .queue_manager import (
     SPECIALTIES,
@@ -115,89 +114,49 @@ def broadcast_queue_update(specialty):
         logger.exception('Could not broadcast the %s queue update', specialty)
 
 
-GRAPH_CACHE = None
-
-def get_graph():
-    global GRAPH_CACHE
-    if GRAPH_CACHE is None:
-        print("--- Caching road network graph for Bengaluru. This will happen only once. ---")
-        start_time = time.time()
-        GRAPH_CACHE = ox.graph_from_place('Bengaluru, India', network_type='drive')
-        print(f"--- Graph cached in {time.time() - start_time:.2f} seconds. ---")
-    return GRAPH_CACHE
-
 def dijkstra_locator_view(request):
     return render(request, 'core/dijkstra_locator.html')
 
-PHARMACY_CACHE = None
 
-def find_pharmacies_dijkstra_api(request):
-    global PHARMACY_CACHE
+def _parse_coordinate(value, limit):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or abs(number) > limit:
+        return None
+    return number
+
+
+async def find_pharmacies_dijkstra_api(request):
     lat_str = request.GET.get('lat')
     lon_str = request.GET.get('lon')
 
     if not lat_str or not lon_str:
         return JsonResponse({'error': 'Latitude and longitude are required'}, status=400)
 
-    try:
-        user_point = (float(lat_str), float(lon_str))
-        G = get_graph()
-        
-        if PHARMACY_CACHE is None:
-            print("--- Caching all pharmacies in Bengaluru. This happens once. ---")
-            start_time = time.time()
-            
-            nodes_data = list(G.nodes(data=True))
-            lats = [data['y'] for _, data in nodes_data]
-            lons = [data['x'] for _, data in nodes_data]
-            
-            north, south = max(lats), min(lats)
-            east, west = max(lons), min(lons)
-            
-            tags = {"amenity": "pharmacy"}
-            gdf = ox.features_from_bbox((north, south, east, west), tags)
-            gdf = gdf[gdf.geom_type == 'Point']
-            
-            PHARMACY_CACHE = gdf
-            print(f"--- Cached {len(gdf)} pharmacies in {time.time() - start_time:.2f} seconds. ---")
-        
-        gdf = PHARMACY_CACHE
-        
-        if gdf.empty:
-            return JsonResponse({'pharmacies': []})
-        
-        user_node = ox.nearest_nodes(G, user_point[1], user_point[0])
-        
-        results = []
-        for idx, row in gdf.iterrows():
-            try:
-                pharmacy_node = ox.nearest_nodes(G, row.geometry.x, row.geometry.y)
-                
-                distance = nx.dijkstra_path_length(
-                    G, 
-                    source=user_node, 
-                    target=pharmacy_node, 
-                    weight='length'
-                )
-                
-                name = row.get('name', 'Unnamed Pharmacy')
-                if not isinstance(name, str):
-                    name = 'Unnamed Pharmacy'
-                    
-                results.append({
-                    'name': name,
-                    'vicinity': f"{distance:.0f} meters away",
-                    'distance_numeric': distance
-                })
-            except (nx.NetworkXNoPath, KeyError, Exception):
-                continue
-        
-        sorted_results = sorted(results, key=lambda p: p['distance_numeric'])
-        final_results = [{'name': r['name'], 'vicinity': r['vicinity']} for r in sorted_results[:5]]
-        
-        return JsonResponse({'pharmacies': final_results})
+    lat = _parse_coordinate(lat_str, 90)
+    lon = _parse_coordinate(lon_str, 180)
+    if lat is None or lon is None:
+        return JsonResponse({'error': 'Latitude and longitude must be valid coordinates'}, status=400)
 
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return JsonResponse({'error': f"An internal error occurred: {str(e)}"}, status=500)
+    try:
+        # The first search downloads the road network, which can take minutes.
+        # Running it on its own worker thread keeps the queue pages responsive.
+        results = await sync_to_async(
+            locator.find_nearest_pharmacies, thread_sensitive=False
+        )(lat, lon)
+    except locator.OutsideServiceArea as exc:
+        return JsonResponse({'error': str(exc)}, status=400)
+    except Exception:
+        logger.exception('Pharmacy search failed')
+        return JsonResponse(
+            {'error': 'The pharmacy search is unavailable right now. Please try again later.'},
+            status=500,
+        )
+
+    pharmacies = [
+        {'name': name, 'vicinity': f"{metres:.0f} meters away"}
+        for name, metres in results
+    ]
+    return JsonResponse({'pharmacies': pharmacies})

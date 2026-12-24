@@ -3,6 +3,7 @@ from unittest import mock
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
+from core import locator
 from core import queue_manager as qm
 
 IN_MEMORY_LAYER = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}}
@@ -204,3 +205,59 @@ class UnknownSpecialtyTests(ViewTestCase):
                 self.assertEqual(self.client.get(url).status_code, 404)
         url = reverse('doctor_accept_patient', kwargs={'specialty': 'Dentistry'})
         self.assertEqual(self.client.post(url).status_code, 404)
+
+
+class PharmacyApiTests(ViewTestCase):
+    url = '/api/find_pharmacies_dijkstra/'
+
+    def test_missing_coordinates(self):
+        for query in ({}, {'lat': '12.97'}, {'lon': '77.59'}):
+            with self.subTest(query=query):
+                response = self.client.get(self.url, query)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {'error': 'Latitude and longitude are required'})
+
+    def test_invalid_coordinates_are_a_client_error(self):
+        bad = [('abc', '77.59'), ('12.97', 'nan'), ('inf', '77.59'), ('91', '77.59'), ('12.97', '181')]
+        with mock.patch.object(locator, 'find_nearest_pharmacies') as search:
+            for lat, lon in bad:
+                with self.subTest(lat=lat, lon=lon):
+                    response = self.client.get(self.url, {'lat': lat, 'lon': lon})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn('error', response.json())
+        search.assert_not_called()
+
+    def test_results_are_returned_in_the_order_found(self):
+        results = [('Apollo Pharmacy', 120.4), ('Unnamed Pharmacy', 1999.6)]
+        with mock.patch.object(locator, 'find_nearest_pharmacies', return_value=results) as search:
+            response = self.client.get(self.url, {'lat': '12.9716', 'lon': '77.5946'})
+
+        search.assert_called_once_with(12.9716, 77.5946)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'pharmacies': [
+            {'name': 'Apollo Pharmacy', 'vicinity': '120 meters away'},
+            {'name': 'Unnamed Pharmacy', 'vicinity': '2000 meters away'},
+        ]})
+
+    def test_no_pharmacies(self):
+        with mock.patch.object(locator, 'find_nearest_pharmacies', return_value=[]):
+            response = self.client.get(self.url, {'lat': '12.9716', 'lon': '77.5946'})
+
+        self.assertEqual(response.json(), {'pharmacies': []})
+
+    def test_location_outside_the_road_network(self):
+        error = locator.OutsideServiceArea('This location is outside the area covered.')
+        with mock.patch.object(locator, 'find_nearest_pharmacies', side_effect=error):
+            response = self.client.get(self.url, {'lat': '28.61', 'lon': '77.21'})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {'error': 'This location is outside the area covered.'})
+
+    def test_internal_errors_are_logged_and_not_leaked(self):
+        error = RuntimeError('overpass password=hunter2 timed out')
+        with mock.patch.object(locator, 'find_nearest_pharmacies', side_effect=error), \
+                self.assertLogs('core.views', level='ERROR'):
+            response = self.client.get(self.url, {'lat': '12.9716', 'lon': '77.5946'})
+
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn('hunter2', response.content.decode())
