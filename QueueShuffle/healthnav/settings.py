@@ -10,27 +10,54 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import os
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
+def env_bool(name, default):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {'1', 'true', 'yes', 'on'}
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-ssq7sv!7!ubvtpfo#^#w==8@6r7p@titjho!l=@gd_59^qd2w_'
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+def env_list(name, default=()):
+    value = os.environ.get(name)
+    if value is None:
+        return list(default)
+    return [item.strip() for item in value.split(',') if item.strip()]
 
-ALLOWED_HOSTS = ['*']
 
-CSRF_TRUSTED_ORIGINS = [
-    'https://*.replit.dev',
-    'https://*.repl.co',
-]
+# Configuration comes from environment variables so that no secret lives in
+# the repository. See the "Configuration" section of the README.
+
+# DEBUG defaults to on because this is a course project that is normally run
+# on a developer machine. Set DJANGO_DEBUG=0 for anything reachable by others.
+DEBUG = env_bool('DJANGO_DEBUG', True)
+
+# DEV ONLY: this fallback is public and must never protect a real deployment.
+# It is used only while DEBUG is on; otherwise DJANGO_SECRET_KEY is required.
+_DEV_ONLY_SECRET_KEY = 'django-insecure-dev-only-key-do-not-use-outside-local-development'
+
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            'Set the DJANGO_SECRET_KEY environment variable when DJANGO_DEBUG is off.'
+        )
+    SECRET_KEY = _DEV_ONLY_SECRET_KEY
+
+# With DEBUG on and no hosts listed, Django accepts localhost only.
+# Example: DJANGO_ALLOWED_HOSTS=".replit.dev,.repl.co"
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS')
+
+# Example: DJANGO_CSRF_TRUSTED_ORIGINS="https://*.replit.dev,https://*.repl.co"
+CSRF_TRUSTED_ORIGINS = env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
 
 
 # Application definition
@@ -77,14 +104,27 @@ TEMPLATES = [
 WSGI_APPLICATION = 'healthnav.wsgi.application'
 ASGI_APPLICATION = 'healthnav.asgi.application'
 
-CHANNEL_LAYERS = {
-    'default': {
-        'BACKEND': 'channels_redis.core.RedisChannelLayer',
-        'CONFIG': {
-            'hosts': [('127.0.0.1', 6379)],
+# Channels needs a channel layer to fan queue updates out to WebSocket clients.
+# With REDIS_URL set (as start.sh does) the Redis layer is used, which also
+# works across several server processes. Without it the in-memory layer is
+# used: no extra service to run, but it only works inside a single process.
+REDIS_URL = os.environ.get('REDIS_URL', '')
+
+if REDIS_URL:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels_redis.core.RedisChannelLayer',
+            'CONFIG': {
+                'hosts': [REDIS_URL],
+            },
         },
-    },
-}
+    }
+else:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer',
+        },
+    }
 
 
 # Database
@@ -93,7 +133,8 @@ CHANNEL_LAYERS = {
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        # The database only stores Django's own tables (sessions, admin).
+        'NAME': os.environ.get('DJANGO_DB_PATH', BASE_DIR / 'db.sqlite3'),
     }
 }
 
